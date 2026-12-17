@@ -239,6 +239,8 @@ class DockController(QObject):
         mw._cocotimer_geometry_paused = True
         mw.hide()
         mw.setWindowFlags(PANEL_FLAGS)
+        # Windows 原生的選擇檔案視窗沒辦法放到最上層，停靠時改用 Qt 自己的（會跟著主視窗放到最上層，見 ui/style.py）
+        QApplication.setAttribute(Qt.AA_DontUseNativeDialogs, True)
         self.active, self.is_open, self.pinned = True, False, False
         self.handle = DockHandle(self)
         self.reposition()
@@ -262,6 +264,7 @@ class DockController(QObject):
         mw.clearMask()
         mw.setWindowOpacity(1.0)
         mw.setWindowFlags(Qt.Window)
+        QApplication.setAttribute(Qt.AA_DontUseNativeDialogs, False)
         self.active = self.is_open = self.pinned = False
         mw._cocotimer_geometry_paused = False
         mw.data_manager.restore_window_geometry("main_window", mw)
@@ -414,12 +417,16 @@ class DockController(QObject):
             self.handle.set_status(colors.get(pomodoro_state))
 
     def windows(self):
-        """要保持在最上層的視窗。"""
+        """要保持在最上層的視窗。主視窗滑出時，開著的對話框要排在它後面（也就是更上層），
+        不然切到別的程式再回來，對話框會被主視窗蓋住，主視窗又因為對話框開著而收不回去。"""
         result = []
         if self.handle is not None and self.handle.isVisible():
             result.append(self.handle)
         if self.active and self.is_open:
             result.append(self.mw)
+            dialog = QApplication.activeModalWidget()
+            if dialog is not None and dialog.isVisible():
+                result.append(dialog)
         return result
 
     def _poll(self):
