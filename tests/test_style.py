@@ -28,7 +28,9 @@ def test_number_fields_show_their_text():
     buttons = theme.SPIN_BUTTON_WIDTH
     assert price.lineEdit().geometry().left() == INSET and price.lineEdit().width() == 140 - 2 * INSET
     for box in (spin, time):
-        assert box.lineEdit().geometry().left() == INSET and box.lineEdit().width() == 140 - 2 * INSET - buttons
+        edit = box.lineEdit().geometry()
+        # 文字區從內距後面開始，而且夠寬（6.12.1 起 Qt 會讓文字區一路延伸到上下按鈕旁邊，比 6.11 寬一點）
+        assert edit.left() == INSET and edit.width() >= 140 - 2 * INSET - buttons
     assert date.lineEdit().width() > 60
     price.setFixedWidth(180)
     app.processEvents()
