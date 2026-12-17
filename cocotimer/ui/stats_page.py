@@ -1,7 +1,8 @@
 """統計頁：收入、待收款、交付件數、工時、番茄鐘專注，依月、依年或全部一起看；可以匯出 Excel／CSV。"""
+import os
 from datetime import date
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QStandardPaths, Qt
 from PySide6.QtWidgets import (QBoxLayout, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu,
                                QMessageBox, QProgressBar, QScrollArea, QVBoxLayout, QWidget)
 
@@ -549,14 +550,18 @@ class StatsPage(QScrollArea):
             start, end = stats.period(self.kind, self.year, self.month)
             tables = stats.export_tables(tasks, events, records, start, end)
             name = f"CocoTimer 統計 {self.year}" + (f"-{self.month:02d}" if self.kind == "month" else "")
-        path, chosen = QFileDialog.getSaveFileName(self, "匯出統計", name + ".xlsx",
+        # 檔名加上今天的日期：舊的匯出檔不會被誤認成新的
+        folder = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+        suggested = os.path.join(folder, f"{name} {date.today().isoformat()}.xlsx") if folder else name + ".xlsx"
+        path, chosen = QFileDialog.getSaveFileName(self, "匯出統計", suggested,
                                                    "Excel 檔案 (*.xlsx);;CSV 檔案（每個表格一個檔案） (*.csv)")
         if not path:
             return
+        counts = stats.table_summary(tables)
         try:
             if path.lower().endswith(".csv") or "csv" in chosen.lower():
                 files = stats.write_csv_files(path, tables)
-                QMessageBox.information(self, "匯出完成", "已匯出：\n" + "\n".join(files))
+                QMessageBox.information(self, "匯出完成", f"{counts}\n\n已匯出：\n" + "\n".join(files))
                 return
             if not path.lower().endswith(".xlsx"):
                 path += ".xlsx"
@@ -565,12 +570,14 @@ class StatsPage(QScrollArea):
             except ImportError:
                 files = stats.write_csv_files(path[:-5], tables)
                 QMessageBox.information(self, "匯出完成",
-                                        "這台電腦沒有 Excel 匯出元件（openpyxl），已改存成 CSV（Excel 也打得開）：\n"
+                                        f"{counts}\n\n這台電腦沒有 Excel 匯出元件（openpyxl），已改存成 CSV（Excel 也打得開）：\n"
                                         + "\n".join(files))
                 return
-            QMessageBox.information(self, "匯出完成", f"已匯出：\n{path}")
+            QMessageBox.information(self, "匯出完成", f"{counts}\n\n已匯出：\n{path}")
         except OSError as e:
-            QMessageBox.warning(self, "匯出失敗", f"無法寫入檔案：{e}")
+            QMessageBox.warning(self, "匯出失敗", f"無法寫入檔案（檔案可能正在 Excel 裡開著）：\n{e}")
+        except Exception as e:  # 不能讓匯出安靜地失敗：使用者會以為匯出成功，打開的卻是舊檔
+            QMessageBox.warning(self, "匯出失敗", f"匯出時發生錯誤，檔案沒有寫入：\n{type(e).__name__}: {e}")
 
 
 class StatsWindow(QWidget):

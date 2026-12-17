@@ -108,3 +108,28 @@ def test_write_xlsx(tmp_path):
     wb = openpyxl.load_workbook(path)
     assert wb.sheetnames == ["任務", "工時"]
     assert [c.value for c in wb["任務"][2]] == ["封面", 12000]
+
+
+def test_xlsx_export_survives_control_characters_from_pasted_text(tmp_path):
+    """從 Word、Email 貼上的備註常帶著 Excel 存不了的控制字元；以前只要有一個，整份匯出就會失敗。"""
+    openpyxl = pytest.importorskip("openpyxl")
+    tasks = [make("貼上的", description="第一行\x0b第二行\x07鈴聲\x00"), make("一般")]
+    events = [Event(id="e1", title="會議\x1f", date="2026-12-01", time="10:00", description="議程\x0c")]
+    tables = stats.export_tables(tasks, events, {})
+    path = str(tmp_path / "全部.xlsx")
+    stats.write_xlsx(path, tables)
+    wb = openpyxl.load_workbook(path)
+    notes = [r[stats.TASK_HEADERS.index("備註")] for r in wb["任務"].iter_rows(min_row=2, values_only=True)]
+    assert "第一行\n第二行鈴聲" in notes  # Word 的換行保留成換行，其他控制字元拿掉
+    assert [c.value for c in wb["行程"][2]][2:4] == ["會議", "議程"]
+
+
+def test_table_summary_shows_counts_and_date_ranges():
+    tasks = [make("早", due_date="2025-03-10"), make("晚", due_date="2026-12-30")]
+    events = [Event(id="e1", title="會議", date="2026-11-02", time="10:00")]
+    records = {"2026-10-01": WorkRecord(date="2026-10-01", sessions=[
+        {"start": "2026-10-01T09:00:00", "end": "2026-10-01T10:00:00"},
+        {"start": "2026-10-01T13:00:00", "end": "2026-10-01T14:00:00"}])}
+    text = stats.table_summary(stats.export_tables(tasks, events, records))
+    assert text == ("任務 2 筆（2025/03/10–2026/12/30）、行程 1 筆（2026/11/02–2026/11/02）、"
+                    "打卡 1 天（2026/10/01–2026/10/01）")
