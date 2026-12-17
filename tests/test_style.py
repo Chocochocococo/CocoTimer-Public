@@ -36,3 +36,50 @@ def test_number_fields_show_their_text():
     app.processEvents()
     assert price.lineEdit().width() == 180 - 2 * INSET  # 欄位變寬之後也正確
     page.close()
+
+
+def test_dialogs_of_a_topmost_window_stay_on_top():
+    """側邊停靠時主視窗永遠在最上層；它開的對話框（和對話框再開的對話框）也要在最上層，不然會被蓋住而卡住。"""
+    from PySide6.QtCore import QTimer, Qt
+    from PySide6.QtWidgets import QDialog, QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+    app.setStyle(AppStyle())
+    panel = QWidget()
+    panel.setWindowFlags(Qt.Window | Qt.Tool | Qt.WindowStaysOnTopHint)
+    panel.show()
+    normal = QWidget()
+    normal.show()
+    seen = {}
+
+    def on_top(widget):
+        return bool(widget.windowHandle().flags() & Qt.WindowStaysOnTopHint)
+
+    def inner_check():
+        box = QApplication.activeModalWidget()
+        seen["nested"] = on_top(box)
+        box.done(0)
+
+    def outer_check():
+        dialog = QApplication.activeModalWidget()
+        seen["dialog"] = on_top(dialog)
+        box = QMessageBox(dialog)
+        box.setText("確認")
+        QTimer.singleShot(0, inner_check)
+        box.exec()
+        dialog.reject()
+
+    QTimer.singleShot(0, outer_check)
+    QDialog(panel).exec()
+    assert seen == {"dialog": True, "nested": True}
+
+    def normal_check():
+        dialog = QApplication.activeModalWidget()
+        seen["normal"] = on_top(dialog)
+        dialog.reject()
+
+    QTimer.singleShot(0, normal_check)
+    QDialog(normal).exec()
+    assert seen["normal"] is False  # 一般視窗開的對話框不變
+    panel.close()
+    normal.close()

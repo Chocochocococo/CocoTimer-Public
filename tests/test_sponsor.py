@@ -2,9 +2,8 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
 from cocotimer import SPONSOR_LINKS
 from cocotimer.ui.settings_page import SponsorDialog
@@ -23,11 +22,3 @@ def test_sponsor_links_open_and_close_the_dialog(monkeypatch):
         dialog.deleteLater()
     app.processEvents()
 
-
-def test_sponsor_dialog_stays_above_a_topmost_window():
-    app = QApplication.instance() or QApplication([])
-    panel = QWidget()
-    panel.setWindowFlags(Qt.Window | Qt.Tool | Qt.WindowStaysOnTopHint)
-    assert SponsorDialog(panel).windowFlags() & Qt.WindowStaysOnTopHint
-    assert not SponsorDialog(QWidget()).windowFlags() & Qt.WindowStaysOnTopHint
-    app.processEvents()
