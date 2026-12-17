@@ -5,6 +5,7 @@
 """
 import calendar
 import csv
+import re
 from datetime import date, datetime
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -318,6 +319,17 @@ def write_csv_files(base_path: str, tables: Dict[str, Tuple[list, list]]) -> Lis
     return written
 
 
+# Excel 存不了的控制字元（\t、\n、\r 以外）。從 Word、Email 貼上的文字常帶著這些看不見的字元，
+# 只要有一個，整份匯出就會失敗
+_EXCEL_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def excel_safe(value):
+    if not isinstance(value, str):
+        return value
+    return _EXCEL_ILLEGAL.sub("", value.replace("\x0b", "\n"))  # \x0b 是 Word 的換行，保留成換行
+
+
 def write_xlsx(path: str, tables: Dict[str, Tuple[list, list]]) -> None:
     from openpyxl import Workbook  # 選用套件；沒有安裝時由呼叫端改存 CSV
     wb = Workbook()
@@ -326,5 +338,17 @@ def write_xlsx(path: str, tables: Dict[str, Tuple[list, list]]) -> None:
         ws = wb.create_sheet(name)
         ws.append(headers)
         for row in rows:
-            ws.append(row)
+            ws.append([excel_safe(v) for v in row])
     wb.save(path)
+
+
+def table_summary(tables: Dict[str, Tuple[list, list]]) -> str:
+    """匯出完成時給人看的筆數，例如「任務 42 筆（交件日 2025/03/10–2026/12/30）、行程 8 筆、打卡 120 天」。
+    一眼就看得出有沒有匯出到最新的資料。"""
+    def span(rows, column):
+        days = sorted(r[column] for r in rows if isinstance(r[column], str) and len(r[column]) >= 10)
+        return f"（{days[0].replace('-', '/')}–{days[-1].replace('-', '/')}）" if days else ""
+
+    tasks, events, work = tables["任務"][1], tables["行程"][1], tables["工時"][1]
+    return (f"任務 {len(tasks)} 筆{span(tasks, TASK_HEADERS.index('交件日'))}、"
+            f"行程 {len(events)} 筆{span(events, 0)}、打卡 {len({r[0] for r in work})} 天{span(work, 0)}")
