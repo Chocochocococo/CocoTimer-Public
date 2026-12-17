@@ -239,6 +239,8 @@ class DockController(QObject):
         mw._cocotimer_geometry_paused = True
         mw.hide()
         mw.setWindowFlags(PANEL_FLAGS)
+        # Windows 原生的選擇檔案視窗沒辦法放到最上層，停靠時改用 Qt 自己的（會跟著主視窗放到最上層，見 ui/style.py）
+        QApplication.setAttribute(Qt.AA_DontUseNativeDialogs, True)
         self.active, self.is_open, self.pinned = True, False, False
         self.handle = DockHandle(self)
         self.reposition()
@@ -262,6 +264,7 @@ class DockController(QObject):
         mw.clearMask()
         mw.setWindowOpacity(1.0)
         mw.setWindowFlags(Qt.Window)
+        QApplication.setAttribute(Qt.AA_DontUseNativeDialogs, False)
         self.active = self.is_open = self.pinned = False
         mw._cocotimer_geometry_paused = False
         mw.data_manager.restore_window_geometry("main_window", mw)

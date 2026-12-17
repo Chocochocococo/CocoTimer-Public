@@ -50,8 +50,6 @@ class SponsorDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        if parent is not None and parent.window().windowFlags() & Qt.WindowStaysOnTopHint:
-            self.setWindowFlag(Qt.WindowStaysOnTopHint, True)  # 側邊停靠時主視窗在最上層，對話框要在它上面
         self.setWindowTitle("贊助")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)

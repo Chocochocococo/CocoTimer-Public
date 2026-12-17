@@ -117,7 +117,7 @@ class TaskPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)  # 拖曳、Ctrl、Shift 可以一次選好幾件
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setFocusPolicy(Qt.StrongFocus)
         self.table.setWordWrap(False)
@@ -203,7 +203,7 @@ class TaskPage(QWidget):
         limit = self.max_completed_tasks if self.group in ("closed", "all") else None
         self.shown, hidden = tasks_service.task_list(self.tasks, self.group, self.search.text(), self.sort, limit)
         self.hint.setText(f"另有 {hidden} 件較早的已結案任務沒有顯示（可在「設定」調整顯示筆數）" if hidden else
-                          ("沒有符合的任務。" if not self.shown else "雙擊編輯，右鍵可以快速改狀態。"))
+                          ("沒有符合的任務。" if not self.shown else "雙擊編輯，右鍵改狀態；拖曳或按住 Ctrl、Shift 可以一次選好幾件。"))
         # 「、」後面可以換行，好幾種幣別時窄的視窗也放得下
         self.totals.setText(money_lines(tasks_service.totals_by_currency(self.shown)).replace("、", "、\u200b"))
 
@@ -212,8 +212,17 @@ class TaskPage(QWidget):
         self.table.setRowCount(len(self.shown))
         for row, task in enumerate(self.shown):
             self._fill_row(row, task)
+        self._fit_columns()
         self.table.resizeRowsToContents()
         self.table.setUpdatesEnabled(True)
+
+    def _fit_columns(self):
+        """依內容重算欄寬。表格看得到時重畫，Qt 會在第一個格子放進去的當下就算欄寬，那時其他格子都還空著，
+        算出來只有標題那麼寬，之後也不會再算（右鍵改狀態之後欄位擠在一起）。所以整張表填好之後再算一次。"""
+        header = self.table.horizontalHeader()
+        for col in range(1, self.table.columnCount()):
+            header.setSectionResizeMode(col, QHeaderView.Interactive)
+            header.setSectionResizeMode(col, QHeaderView.ResizeToContents)  # 重新設定會依現在的內容重算
 
     def _fill_row(self, row, task):
         anchor = QTableWidgetItem()
@@ -239,7 +248,7 @@ class TaskPage(QWidget):
                                      f"　{tasks_service.milestone_name(task, m)}" for m in task.milestones)
             tip += f"\n・ {_date_text(task.due_date, task.due_time)}　最後交件"
         holder.setToolTip(tip + (f"\n\n{task.description}" if task.description else ""))
-        self.table.setCellWidget(row, 0, holder)
+        self._set_cell(row, 0, holder)
 
         due_kind = tasks_service.due_info(task)
         pay_text, pay_kind = tasks_service.payment_info(task)
@@ -253,15 +262,15 @@ class TaskPage(QWidget):
         note_label = label(note, muted=kind not in colors)
         if kind in colors:
             note_label.setProperty("tone", colors[kind])
-        self.table.setCellWidget(row, 1, _cell(when, note_label))
+        self._set_cell(row, 1, _cell(when, note_label))
 
-        self.table.setCellWidget(row, 2, _cell(label(tasks_service.billing_summary(task) or "—")))
+        self._set_cell(row, 2, _cell(label(tasks_service.billing_summary(task) or "—")))
 
         amount = task.get_total_price()
         amount_label = label(money(task.currency or "NTD", amount) if amount else "—")
         amount_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         amount_label.setStyleSheet("font-weight: 700;")
-        self.table.setCellWidget(row, 3, _cell(amount_label))
+        self._set_cell(row, 3, _cell(amount_label))
 
         if task.status == tasks_service.IN_PROGRESS:
             chip_kind, chip_text = DUE_CHIP.get(due_kind[1], ("blue", "進行中"))
@@ -272,7 +281,7 @@ class TaskPage(QWidget):
         chip = label(chip_text, chip=chip_kind)
         holder = _cell(chip)
         holder.layout().setAlignment(chip, Qt.AlignLeft | Qt.AlignVCenter)
-        self.table.setCellWidget(row, 4, holder)
+        self._set_cell(row, 4, holder)
 
         bar = QProgressBar()
         bar.setRange(0, 100)
@@ -288,7 +297,15 @@ class TaskPage(QWidget):
         h.setContentsMargins(10, 8, 14, 8)
         h.addWidget(bar)
         h.addWidget(pct)
-        self.table.setCellWidget(row, 5, progress)
+        self._set_cell(row, 5, progress)
+
+    def _set_cell(self, row, column, widget):
+        self.table.setCellWidget(row, column, widget)
+        widget.ensurePolished()  # 放進表格後馬上套用樣式表（字級、內距），依內容算欄寬時才準
+
+    def _selected_tasks(self):
+        rows = sorted(index.row() for index in self.table.selectionModel().selectedRows())
+        return [t for t in (self._task_at(r) for r in rows) if t is not None]
 
     def _task_at(self, row):
         item = self.table.item(row, 0)
@@ -349,6 +366,13 @@ class TaskPage(QWidget):
         self.data_manager.save_tasks(self.tasks)
         self._changed()
 
+    def _set_status_many(self, tasks, status):
+        """右鍵一次改好幾件：新填的日期用今天（跟改一件時一樣），改完可以復原。"""
+        before = tasks_service.apply_batch_status(tasks, status, date_mode="today")
+        self.data_manager.save_tasks(self.tasks)
+        self._changed()
+        self._offer_undo(before, status)
+
     def open_batch_dialog(self):
         self.tasks = self.data_manager.load_tasks()
         dialog = BatchStatusDialog(self.data_manager, self.tasks, self)
@@ -356,16 +380,18 @@ class TaskPage(QWidget):
             return
         self.data_manager.save_tasks(self.tasks)
         self._changed()
-        target = tasks_service.STATUS_LABELS[dialog.target]
+        self._offer_undo(dialog.before, dialog.target)
+
+    def _offer_undo(self, before, status):
         box = QMessageBox(self)
         box.setWindowTitle("批次修改狀態")
         box.setIcon(QMessageBox.Information)
-        box.setText(f"已將 {len(dialog.before)} 件任務改成「{target}」。")
+        box.setText(f"已將 {len(before)} 件任務改成「{tasks_service.STATUS_LABELS[status]}」。")
         box.addButton("好", QMessageBox.AcceptRole)
         undo = box.addButton("復原", QMessageBox.RejectRole)
         box.exec()
         if box.clickedButton() is undo:
-            tasks_service.restore_tasks(self.tasks, dialog.before)
+            tasks_service.restore_tasks(self.tasks, before)
             self.data_manager.save_tasks(self.tasks)
             self._changed()
 
@@ -374,8 +400,21 @@ class TaskPage(QWidget):
         task = self._task_at(row)
         if task is None:
             return
-        self.table.selectRow(row)
+        selected = self._selected_tasks()
+        if task.id not in {t.id for t in selected}:  # 在選取範圍外按右鍵：只選這一件
+            self.table.clearSelection()
+            self.table.selectRow(row)
+            selected = [task]
         menu = QMenu(self)
+        if len(selected) > 1:
+            title = menu.addAction(f"已選取 {len(selected)} 件")
+            title.setEnabled(False)
+            for key, text in tasks_service.STATUSES:
+                menu.addAction(f"全部標記為「{text}」", lambda k=key: self._set_status_many(selected, k))
+            menu.addSeparator()
+            menu.addAction("批次修改狀態…", self.open_batch_dialog)
+            menu.exec(self.table.viewport().mapToGlobal(pos))
+            return
         menu.addAction("編輯…", lambda: self.edit_task(task))
         menu.addSeparator()
         for key, text in tasks_service.STATUSES:
